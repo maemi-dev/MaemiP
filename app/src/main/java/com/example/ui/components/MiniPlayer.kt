@@ -23,9 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.player.PlaybackUiState
-import com.example.ui.theme.GlassPanel
 import com.example.ui.theme.MaemiAccentGradient
 import com.example.ui.theme.MaemiGlassBorderGradient
 import com.example.ui.theme.MagentaPink
@@ -59,7 +59,7 @@ fun MiniPlayer(
     playbackState: PlaybackUiState,
     onOpenFullPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onSkipNext: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,29 +79,38 @@ fun MiniPlayer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
                     .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(22.dp),
+                        elevation = 18.dp,
+                        shape = RoundedCornerShape(32.dp),
                         ambientColor = NeonPurple.copy(alpha = 0.45f),
                         spotColor = MagentaPink.copy(alpha = 0.45f)
                     )
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(GlassPanel)
-                    .border(1.dp, MaemiGlassBorderGradient, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xEB1B1926),
+                                Color(0xEB15141B),
+                                Color(0xEB221829)
+                            )
+                        )
+                    )
+                    .border(1.dp, MaemiGlassBorderGradient, RoundedCornerShape(32.dp))
                     .clickable(onClick = onOpenFullPlayer)
                     .testTag("mini_player_container")
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .height(64.dp)
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AlbumArtwork(
                         capaUri = track.capaUri,
                         modifier = Modifier.size(46.dp),
-                        cornerRadius = 12.dp,
+                        cornerRadius = 23.dp,
                         glowElevation = 6.dp
                     )
 
@@ -113,7 +122,7 @@ fun MiniPlayer(
                     ) {
                         Text(
                             text = track.titulo,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -128,6 +137,20 @@ fun MiniPlayer(
                     }
 
                     IconButton(
+                        onClick = onAddToPlaylist,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("mini_player_add_playlist")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.cd_add_playlist),
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
                         onClick = onToggleFavorite,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -136,13 +159,20 @@ fun MiniPlayer(
                         Icon(
                             imageVector = if (track.isFavorita) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = stringResource(R.string.cd_favorite),
-                            tint = if (track.isFavorita) MagentaPink else TextMuted
+                            tint = if (track.isFavorita) MagentaPink else TextMuted,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .size(42.dp)
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = CircleShape,
+                                ambientColor = NeonPurple,
+                                spotColor = MagentaPink
+                            )
                             .clip(CircleShape)
                             .background(MaemiAccentGradient)
                             .clickable(onClick = onTogglePlayPause)
@@ -164,32 +194,21 @@ fun MiniPlayer(
                             )
                         }
                     }
-
-                    IconButton(
-                        onClick = onSkipNext,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("mini_player_next")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = stringResource(R.string.cd_next),
-                            tint = TextPrimary
-                        )
-                    }
                 }
 
-                // Neon gradient progress track
+                // Neon progress bar along the bottom edge
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .padding(horizontal = 22.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
-                            .height(3.dp)
+                            .height(2.5.dp)
                             .background(MaemiAccentGradient)
                     )
                 }

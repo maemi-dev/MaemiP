@@ -62,6 +62,15 @@ class MaemiViewModel(application: Application) : AndroidViewModel(application) {
     private val _isScanningLocal = MutableStateFlow(false)
     val isScanningLocal: StateFlow<Boolean> = _isScanningLocal.asStateFlow()
 
+    private val _selectedHomeCategory = MutableStateFlow("Relax")
+    val selectedHomeCategory: StateFlow<String> = _selectedHomeCategory.asStateFlow()
+
+    private val _homeDiscoveryTracks = MutableStateFlow<List<MusicaEntity>>(emptyList())
+    val homeDiscoveryTracks: StateFlow<List<MusicaEntity>> = _homeDiscoveryTracks.asStateFlow()
+
+    private val _isLoadingDiscovery = MutableStateFlow(false)
+    val isLoadingDiscovery: StateFlow<Boolean> = _isLoadingDiscovery.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -69,6 +78,48 @@ class MaemiViewModel(application: Application) : AndroidViewModel(application) {
         playbackManager.connect()
         viewModelScope.launch {
             repository.garantirPlaylistsIniciais()
+        }
+        selectHomeCategory("Relax")
+    }
+
+    fun selectHomeCategory(category: String) {
+        _selectedHomeCategory.value = category
+        val query = when (category) {
+            "Podcasts" -> "podcast musica brasil"
+            "Relax" -> "lo-fi chill beats relax"
+            "Romance" -> "romantic acoustic love songs"
+            "Triste" -> "sad indie acoustic songs"
+            "Festa" -> "electronic dance party mix"
+            else -> category
+        }
+        viewModelScope.launch {
+            _isLoadingDiscovery.value = true
+            repository.buscarOnline(query).onSuccess { tracks ->
+                val favIds = favoritas.value.map { it.id }.toSet()
+                val dlMap = baixadas.value.associateBy { it.id }
+                _homeDiscoveryTracks.value = tracks.take(8).map { item ->
+                    item.copy(
+                        isFavorita = item.id in favIds,
+                        caminhoDownload = dlMap[item.id]?.caminhoDownload
+                    )
+                }
+            }
+            _isLoadingDiscovery.value = false
+        }
+    }
+
+    fun playCommunityStation(title: String, query: String) {
+        viewModelScope.launch {
+            _toastMessage.value = "Carregando \"$title\"..."
+            repository.buscarOnline(query).onSuccess { tracks ->
+                if (tracks.isNotEmpty()) {
+                    playTrack(tracks.first(), tracks)
+                } else {
+                    _toastMessage.value = "Nenhuma faixa encontrada para \"$title\""
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.message ?: "Erro ao carregar playlist"
+            }
         }
     }
 
@@ -139,6 +190,9 @@ class MaemiViewModel(application: Application) : AndroidViewModel(application) {
                         if (it.id == track.id) it.copy(isFavorita = novoEstado) else it
                     }
                 )
+            }
+            _homeDiscoveryTracks.update { list ->
+                list.map { if (it.id == track.id) it.copy(isFavorita = novoEstado) else it }
             }
             _toastMessage.value = if (novoEstado) {
                 "Adicionada às curtidas ❤️"

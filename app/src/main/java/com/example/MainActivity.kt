@@ -18,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,16 +34,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -64,7 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -83,14 +84,12 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.GlassPanel
 import com.example.ui.theme.MaemiAccentGradient
 import com.example.ui.theme.MaemiTheme
 import com.example.ui.theme.MagentaPink
 import com.example.ui.theme.NeonPurple
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PanelElevated
-import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.viewmodel.MaemiViewModel
@@ -103,8 +102,7 @@ private enum class MaemiTab(
 ) {
     HOME(R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_home"),
     SEARCH(R.string.nav_search, Icons.Filled.Search, Icons.Outlined.Search, "nav_tab_search"),
-    LIBRARY(R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_tab_library"),
-    SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
+    LIBRARY(R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_tab_library")
 }
 
 class MainActivity : ComponentActivity() {
@@ -136,11 +134,15 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val downloadingIds by viewModel.downloadingIds.collectAsStateWithLifecycle()
     val isScanningLocal by viewModel.isScanningLocal.collectAsStateWithLifecycle()
+    val selectedHomeCategory by viewModel.selectedHomeCategory.collectAsStateWithLifecycle()
+    val homeDiscoveryTracks by viewModel.homeDiscoveryTracks.collectAsStateWithLifecycle()
+    val isLoadingDiscovery by viewModel.isLoadingDiscovery.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(MaemiTab.HOME) }
     var librarySubTab by rememberSaveable { mutableIntStateOf(0) }
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
+    var showSettingsOverlay by rememberSaveable { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackPendingPlaylist by remember { mutableStateOf<MusicaEntity?>(null) }
 
@@ -189,10 +191,10 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
         }
     }
 
-    if (currentTab != MaemiTab.HOME && !showFullPlayer) {
-        BackHandler {
-            currentTab = MaemiTab.HOME
-        }
+    if (showSettingsOverlay && !showFullPlayer) {
+        BackHandler { showSettingsOverlay = false }
+    } else if (currentTab != MaemiTab.HOME && !showFullPlayer) {
+        BackHandler { currentTab = MaemiTab.HOME }
     }
 
     Box(
@@ -226,7 +228,9 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
                         playbackState = playbackState,
                         onOpenFullPlayer = { showFullPlayer = true },
                         onTogglePlayPause = viewModel::togglePlayPause,
-                        onSkipNext = viewModel::skipNext,
+                        onAddToPlaylist = {
+                            playbackState.currentTrack?.let { trackPendingPlaylist = it }
+                        },
                         onToggleFavorite = {
                             playbackState.currentTrack?.let { viewModel.toggleFavorite(it) }
                         }
@@ -251,23 +255,24 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
                         favoritas = favoritas,
                         biblioteca = biblioteca,
                         playlists = playlists,
+                        selectedCategory = selectedHomeCategory,
+                        discoveryTracks = homeDiscoveryTracks,
+                        isLoadingDiscovery = isLoadingDiscovery,
                         playbackState = playbackState,
                         downloadingIds = downloadingIds,
                         bottomPadding = contentBottomPadding,
+                        onSelectCategory = viewModel::selectHomeCategory,
                         onPlayTrack = viewModel::playTrack,
+                        onPlayCommunityStation = viewModel::playCommunityStation,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onAddToPlaylist = { trackPendingPlaylist = it },
                         onDownloadTrack = viewModel::downloadTrack,
-                        onNavigateToSearch = { initialQuery ->
-                            currentTab = MaemiTab.SEARCH
-                            if (!initialQuery.isNullOrBlank()) {
-                                viewModel.searchOnline(initialQuery)
-                            }
-                        },
-                        onNavigateToLibraryTab = { subTab ->
-                            librarySubTab = subTab
+                        onOpenSearch = { currentTab = MaemiTab.SEARCH },
+                        onOpenLibraryFavorites = {
+                            librarySubTab = 0
                             currentTab = MaemiTab.LIBRARY
-                        }
+                        },
+                        onOpenSettings = { showSettingsOverlay = true }
                     )
 
                     MaemiTab.SEARCH -> SearchScreen(
@@ -288,6 +293,8 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
                         onSelectTab = { librarySubTab = it },
                         playlists = playlists,
                         favoritas = favoritas,
+                        baixadas = baixadas,
+                        recentes = recentes,
                         locais = locais,
                         biblioteca = biblioteca,
                         playbackState = playbackState,
@@ -303,25 +310,36 @@ fun MaemiApp(viewModel: MaemiViewModel = viewModel()) {
                         onScanLocal = viewModel::scanLocalAudio,
                         onImportAudioUri = viewModel::importLocalAudioUri,
                         onInstallLocalTrack = viewModel::installLocalTrack,
-                        onInstallAllLocal = viewModel::installAllLocalTracks
-                    )
-
-                    MaemiTab.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        downloadedCount = baixadas.size,
-                        downloadsSizeMb = viewModel.getDownloadsSizeMb(),
-                        bottomPadding = contentBottomPadding,
-                        onToggleHighQuality = viewModel::setHighAudioQuality,
-                        onToggleAutoScan = viewModel::setAutoScanLocal,
-                        onScanLocalNow = {
-                            librarySubTab = 2
-                            currentTab = MaemiTab.LIBRARY
-                            viewModel.scanLocalAudio()
-                        },
-                        onClearCache = viewModel::clearCache
+                        onInstallAllLocal = viewModel::installAllLocalTracks,
+                        onOpenSearch = { currentTab = MaemiTab.SEARCH },
+                        onOpenSettings = { showSettingsOverlay = true }
                     )
                 }
             }
+        }
+
+        // Settings Screen Overlay (opened from Profile Avatar)
+        AnimatedVisibility(
+            visible = showSettingsOverlay,
+            enter = slideInVertically(initialOffsetY = { it / 4 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 4 }) + fadeOut()
+        ) {
+            SettingsScreen(
+                settings = settings,
+                downloadedCount = baixadas.size,
+                downloadsSizeMb = viewModel.getDownloadsSizeMb(),
+                bottomPadding = PaddingValues(bottom = 24.dp),
+                onToggleHighQuality = viewModel::setHighAudioQuality,
+                onToggleAutoScan = viewModel::setAutoScanLocal,
+                onScanLocalNow = {
+                    showSettingsOverlay = false
+                    librarySubTab = 1
+                    currentTab = MaemiTab.LIBRARY
+                    viewModel.scanLocalAudio()
+                },
+                onClearCache = viewModel::clearCache,
+                onBack = { showSettingsOverlay = false }
+            )
         }
 
         // Full Screen Player Overlay
@@ -379,61 +397,73 @@ private fun MaemiBottomNavigationBar(
     currentTab: MaemiTab,
     onSelectTab: (MaemiTab) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(GlassPanel)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically
+            .background(ObsidianBlack)
     ) {
-        MaemiTab.entries.forEach { tab ->
-            val selected = tab == currentTab
-            val interactionSource = remember { MutableInteractionSource() }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MaemiTab.entries.forEach { tab ->
+                val selected = tab == currentTab
+                val interactionSource = remember { MutableInteractionSource() }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = { onSelectTab(tab) }
-                    )
-                    .padding(vertical = 6.dp)
-                    .testTag(tab.testTag),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (selected) MaemiAccentGradient else androidx.compose.ui.graphics.SolidColor(Color.Transparent)
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelectTab(tab) }
                         )
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                        .testTag(tab.testTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = stringResource(tab.labelRes),
-                        tint = if (selected) Color.White else TextMuted,
-                        modifier = Modifier.size(22.dp)
+                    Box(
+                        modifier = Modifier
+                            .then(
+                                if (selected) {
+                                    Modifier.shadow(
+                                        elevation = 12.dp,
+                                        shape = CircleShape,
+                                        ambientColor = NeonPurple,
+                                        spotColor = MagentaPink
+                                    )
+                                } else Modifier
+                            )
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaemiAccentGradient
+                                else SolidColor(Color.Transparent)
+                            )
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = stringResource(tab.labelRes),
+                            tint = if (selected) Color.White else TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = stringResource(tab.labelRes),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) Color.White else TextMuted,
+                        maxLines = 1
                     )
                 }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = stringResource(tab.labelRes),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = if (selected) SoftViolet else TextMuted,
-                    maxLines = 1
-                )
             }
         }
     }

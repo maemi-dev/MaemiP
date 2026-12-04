@@ -48,6 +48,12 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.util.Locale
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+
 @Composable
 fun SettingsScreen(
     settings: MaemiSettings,
@@ -57,7 +63,8 @@ fun SettingsScreen(
     onToggleHighQuality: (Boolean) -> Unit,
     onToggleAutoScan: (Boolean) -> Unit,
     onScanLocalNow: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val formattedSize = remember(downloadsSizeMb) {
         String.format(Locale.getDefault(), "%.1f MB", downloadsSizeMb)
@@ -66,7 +73,9 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBlack),
+            .background(ObsidianBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
@@ -76,16 +85,35 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text(
-                text = "Ajustes",
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary
-            )
-            Text(
-                text = "Qualidade de áudio, biblioteca local e armazenamento",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = TextPrimary
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = "Ajustes",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Qualidade de áudio, biblioteca local e armazenamento",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
         }
 
         // Brand card
