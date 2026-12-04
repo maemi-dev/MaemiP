@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Maemi-P</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_search">Busca</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="cd_album_art">Capa do álbum</string>
+    <string name="cd_play_pause">Reproduzir ou pausar</string>
+    <string name="cd_previous">Música anterior</string>
+    <string name="cd_next">Próxima música</string>
+    <string name="cd_shuffle">Modo aleatório</string>
+    <string name="cd_repeat">Modo repetir</string>
+    <string name="cd_favorite">Favoritar música</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_add_playlist">Adicionar à playlist</string>
+    <string name="cd_download">Baixar música</string>
+</resources>
