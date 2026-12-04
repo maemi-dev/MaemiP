@@ -20,8 +20,13 @@ import java.util.concurrent.TimeUnit
 data class ResolvedStream(
     val url: String,
     val mimeType: String,
+    val userAgent: String,
     val expiresAtMs: Long
-)
+) {
+    val isHls: Boolean
+        get() = mimeType.contains("mpegURL", ignoreCase = true) ||
+            url.contains(".m3u8", ignoreCase = true)
+}
 
 class YouTubeMusicClient(private val context: Context) {
 
@@ -35,13 +40,15 @@ class YouTubeMusicClient(private val context: Context) {
 
     private val pipedInstances = listOf(
         "https://pipedapi.kavin.rocks",
-        "https://pipedapi.tokhmi.xyz",
-        "https://pipedapi.adminforge.de"
+        "https://pipedapi.adminforge.de",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.tokhmi.xyz"
     )
 
     private val invidiousInstances = listOf(
         "https://inv.nadeko.net",
-        "https://invidious.nerdvpn.de"
+        "https://invidious.nerdvpn.de",
+        "https://yewtu.be"
     )
 
     suspend fun searchTracks(query: String): Result<List<MusicaEntity>> = withContext(Dispatchers.IO) {
@@ -70,51 +77,73 @@ class YouTubeMusicClient(private val context: Context) {
         Result.failure(IllegalStateException("Não foi possível conectar ao catálogo online. Verifique sua internet."))
     }
 
-    suspend fun resolveAudioStreamUrl(
+    suspend fun resolveAudioStream(
         videoId: String,
         highQuality: Boolean
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<ResolvedStream> = withContext(Dispatchers.IO) {
         val cacheKey = "${videoId}_$highQuality"
         val cached = streamCache[cacheKey]
         if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
-            return@withContext Result.success(cached.url)
+            return@withContext Result.success(cached)
         }
 
-        val androidVr = runCatching {
-            resolveViaInnerTubePlayer(
-                videoId = videoId,
+        val clientConfigs = listOf(
+            InnerTubeClientConfig(
                 clientName = "ANDROID_VR",
-                clientVersion = "1.60.19",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US) gzip",
-                highQuality = highQuality,
+                clientVersion = "1.61.48",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 14; en_US) gzip",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "14",
                 androidSdk = 34
-            )
-        }.getOrNull()
-        if (androidVr != null) {
-            streamCache[cacheKey] = androidVr
-            return@withContext Result.success(androidVr.url)
-        }
-
-        val iosStream = runCatching {
-            resolveViaInnerTubePlayer(
-                videoId = videoId,
+            ),
+            InnerTubeClientConfig(
                 clientName = "IOS",
-                clientVersion = "19.29.1",
-                userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-                highQuality = highQuality,
+                clientVersion = "19.45.4",
+                userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.1.0.22B83",
                 androidSdk = null
+            ),
+            InnerTubeClientConfig(
+                clientName = "ANDROID_MUSIC",
+                clientVersion = "7.27.52",
+                userAgent = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14) gzip",
+                deviceMake = "Google",
+                deviceModel = "Pixel 8",
+                osName = "Android",
+                osVersion = "14",
+                androidSdk = 34
+            ),
+            InnerTubeClientConfig(
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientVersion = "2.0",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                deviceMake = null,
+                deviceModel = null,
+                osName = null,
+                osVersion = null,
+                androidSdk = null,
+                embedUrl = "https://www.youtube.com/"
             )
-        }.getOrNull()
-        if (iosStream != null) {
-            streamCache[cacheKey] = iosStream
-            return@withContext Result.success(iosStream.url)
+        )
+
+        for (cfg in clientConfigs) {
+            val stream = runCatching { resolveViaInnerTubePlayer(videoId, cfg, highQuality) }.getOrNull()
+            if (stream != null) {
+                streamCache[cacheKey] = stream
+                return@withContext Result.success(stream)
+            }
         }
 
         for (base in pipedInstances) {
             val piped = runCatching { resolveViaPiped(base, videoId, highQuality) }.getOrNull()
             if (piped != null) {
                 streamCache[cacheKey] = piped
-                return@withContext Result.success(piped.url)
+                return@withContext Result.success(piped)
             }
         }
 
@@ -122,11 +151,23 @@ class YouTubeMusicClient(private val context: Context) {
             val inv = runCatching { resolveViaInvidious(base, videoId, highQuality) }.getOrNull()
             if (inv != null) {
                 streamCache[cacheKey] = inv
-                return@withContext Result.success(inv.url)
+                return@withContext Result.success(inv)
             }
         }
 
         Result.failure(IllegalStateException("Não foi possível extrair o áudio desta faixa."))
+    }
+
+    suspend fun resolveAudioStreamUrl(
+        videoId: String,
+        highQuality: Boolean
+    ): Result<String> {
+        return resolveAudioStream(videoId, highQuality).map { it.url }
+    }
+
+    fun invalidateStreamCache(videoId: String) {
+        streamCache.remove("${videoId}_true")
+        streamCache.remove("${videoId}_false")
     }
 
     suspend fun downloadTrack(
@@ -137,10 +178,10 @@ class YouTubeMusicClient(private val context: Context) {
             IllegalArgumentException("Faixa sem identificador de streaming.")
         )
 
-        val streamResult = resolveAudioStreamUrl(videoId, highQuality = true)
-        val url = streamResult.getOrElse { return@withContext Result.failure(it) }
+        val stream = resolveAudioStream(videoId, highQuality = true)
+            .getOrElse { return@withContext Result.failure(it) }
 
-        if (url.contains(".m3u8", ignoreCase = true)) {
+        if (stream.isHls) {
             return@withContext Result.failure(
                 IllegalStateException("Stream HLS não suportado para download direto.")
             )
@@ -153,8 +194,8 @@ class YouTubeMusicClient(private val context: Context) {
             val tempFile = File(dir, "$safeId.tmp")
 
             val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                .url(stream.url)
+                .header("User-Agent", stream.userAgent)
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -266,7 +307,7 @@ class YouTubeMusicClient(private val context: Context) {
             .ifBlank { "YouTube Music" }
         val durationText = readTextObj(vr.optJSONObject("lengthText"))
         val durationMs = parseDurationMs(durationText)
-        if (durationMs <= 0L) return null // Skip livestreams/shorts without duration
+        if (durationMs <= 0L) return null
 
         return MusicaEntity(
             id = "yt_$videoId",
@@ -366,25 +407,42 @@ class YouTubeMusicClient(private val context: Context) {
         }
     }
 
+    private data class InnerTubeClientConfig(
+        val clientName: String,
+        val clientVersion: String,
+        val userAgent: String,
+        val deviceMake: String?,
+        val deviceModel: String?,
+        val osName: String?,
+        val osVersion: String?,
+        val androidSdk: Int?,
+        val embedUrl: String? = null
+    )
+
     private fun resolveViaInnerTubePlayer(
         videoId: String,
-        clientName: String,
-        clientVersion: String,
-        userAgent: String,
-        highQuality: Boolean,
-        androidSdk: Int?
+        cfg: InnerTubeClientConfig,
+        highQuality: Boolean
     ): ResolvedStream? {
         val clientObj = JSONObject().apply {
-            put("clientName", clientName)
-            put("clientVersion", clientVersion)
+            put("clientName", cfg.clientName)
+            put("clientVersion", cfg.clientVersion)
             put("hl", "pt")
             put("gl", "BR")
-            if (androidSdk != null) {
-                put("androidSdkVersion", androidSdk)
+            cfg.deviceMake?.let { put("deviceMake", it) }
+            cfg.deviceModel?.let { put("deviceModel", it) }
+            cfg.osName?.let { put("osName", it) }
+            cfg.osVersion?.let { put("osVersion", it) }
+            cfg.androidSdk?.let { put("androidSdkVersion", it) }
+        }
+        val contextObj = JSONObject().apply {
+            put("client", clientObj)
+            if (cfg.embedUrl != null) {
+                put("thirdParty", JSONObject().apply { put("embedUrl", cfg.embedUrl) })
             }
         }
         val payload = JSONObject().apply {
-            put("context", JSONObject().apply { put("client", clientObj) })
+            put("context", contextObj)
             put("videoId", videoId)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
@@ -393,12 +451,15 @@ class YouTubeMusicClient(private val context: Context) {
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .header("User-Agent", userAgent)
+            .header("User-Agent", cfg.userAgent)
             .build()
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val root = JSONObject(response.body?.string().orEmpty())
+            val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (status.isNotBlank() && status != "OK") return null
+
             val streamingData = root.optJSONObject("streamingData") ?: return null
             val adaptiveFormats = streamingData.optJSONArray("adaptiveFormats")
 
@@ -429,6 +490,7 @@ class YouTubeMusicClient(private val context: Context) {
                     return ResolvedStream(
                         url = chosen.first,
                         mimeType = chosen.second,
+                        userAgent = cfg.userAgent,
                         expiresAtMs = System.currentTimeMillis() + 90 * 60 * 1000L
                     )
                 }
@@ -439,6 +501,7 @@ class YouTubeMusicClient(private val context: Context) {
                 return ResolvedStream(
                     url = hls,
                     mimeType = "application/x-mpegURL",
+                    userAgent = cfg.userAgent,
                     expiresAtMs = System.currentTimeMillis() + 60 * 60 * 1000L
                 )
             }
@@ -467,15 +530,18 @@ class YouTubeMusicClient(private val context: Context) {
                 }
             }
             if (candidates.isEmpty()) return null
+            val mp4 = candidates.filter { it.second.contains("mp4", ignoreCase = true) }
+            val pool = mp4.ifEmpty { candidates }
             val chosen = if (highQuality) {
-                candidates.maxByOrNull { it.third }
+                pool.maxByOrNull { it.third }
             } else {
-                candidates.minByOrNull { kotlin.math.abs(it.third - 128_000) }
+                pool.minByOrNull { kotlin.math.abs(it.third - 128_000) }
             } ?: return null
 
             return ResolvedStream(
                 url = chosen.first,
                 mimeType = chosen.second,
+                userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36",
                 expiresAtMs = System.currentTimeMillis() + 60 * 60 * 1000L
             )
         }
@@ -495,22 +561,26 @@ class YouTubeMusicClient(private val context: Context) {
             for (i in 0 until formats.length()) {
                 val f = formats.optJSONObject(i) ?: continue
                 val type = f.optString("type")
-                val url = f.optString("url")
+                val rawUrl = f.optString("url")
                 val bitrate = f.optString("bitrate").toIntOrNull() ?: 0
-                if (type.startsWith("audio/") && url.isNotBlank()) {
-                    candidates.add(Triple(url, type, bitrate))
+                if (type.startsWith("audio/") && rawUrl.isNotBlank()) {
+                    val fullUrl = if (rawUrl.startsWith("/")) "$baseUrl$rawUrl" else rawUrl
+                    candidates.add(Triple(fullUrl, type, bitrate))
                 }
             }
             if (candidates.isEmpty()) return null
+            val mp4 = candidates.filter { it.second.contains("mp4", ignoreCase = true) }
+            val pool = mp4.ifEmpty { candidates }
             val chosen = if (highQuality) {
-                candidates.maxByOrNull { it.third }
+                pool.maxByOrNull { it.third }
             } else {
-                candidates.minByOrNull { kotlin.math.abs(it.third - 128_000) }
+                pool.minByOrNull { kotlin.math.abs(it.third - 128_000) }
             } ?: return null
 
             return ResolvedStream(
                 url = chosen.first,
                 mimeType = chosen.second,
+                userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36",
                 expiresAtMs = System.currentTimeMillis() + 60 * 60 * 1000L
             )
         }

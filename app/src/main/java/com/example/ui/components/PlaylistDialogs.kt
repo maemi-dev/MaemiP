@@ -73,7 +73,7 @@ fun CreatePlaylistDialog(
                     value = nome,
                     onValueChange = { nome = it },
                     label = { Text("Nome da playlist") },
-                    placeholder = { Text("Ex: Treino, Foco, Noite") },
+                    placeholder = { Text("Ex: Noturna, Clássicos, Estrada") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = NeonPurple,

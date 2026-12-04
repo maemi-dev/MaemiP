@@ -77,7 +77,7 @@ class MaemiViewModel(application: Application) : AndroidViewModel(application) {
     init {
         playbackManager.connect()
         viewModelScope.launch {
-            repository.garantirPlaylistsIniciais()
+            repository.limparPlaylistsPadraoVazias()
         }
         selectHomeCategory("Relax")
     }

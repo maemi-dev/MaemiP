@@ -48,15 +48,18 @@ class MusicService : MediaSessionService() {
             val uri = dataSpec.uri
             if (uri.scheme == "yt") {
                 val videoId = uri.host ?: uri.schemeSpecificPart.removePrefix("//")
-                val resolvedUrl = runBlocking {
+                val resolved = runBlocking {
                     val highQuality = runCatching {
                         settingsDataStore.settingsFlow.first().highAudioQuality
                     }.getOrDefault(true)
-                    youtubeClient.resolveAudioStreamUrl(videoId, highQuality).getOrElse { err ->
+                    youtubeClient.resolveAudioStream(videoId, highQuality).getOrElse { err ->
                         throw IOException("Falha ao carregar stream de áudio: ${err.message}", err)
                     }
                 }
-                dataSpec.withUri(Uri.parse(resolvedUrl))
+                dataSpec.buildUpon()
+                    .setUri(Uri.parse(resolved.url))
+                    .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
+                    .build()
             } else {
                 dataSpec
             }

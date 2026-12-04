@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.MusicaEntity
+import com.example.data.remote.ResolvedStream
 import com.example.data.repository.MaemiRepository
 import com.example.service.MusicService
 import com.google.common.util.concurrent.ListenableFuture
@@ -48,6 +50,9 @@ class PlaybackManager(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressJob: Job? = null
+    private var playJob: Job? = null
+    private var pendingPlayRequest: Pair<MusicaEntity, List<MusicaEntity>>? = null
+    private var retriedTrackId: String? = null
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -55,7 +60,12 @@ class PlaybackManager(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying) startProgressLoop() else stopProgressLoop()
+            if (isPlaying) {
+                retriedTrackId = null
+                startProgressLoop()
+            } else {
+                stopProgressLoop()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -97,6 +107,14 @@ class PlaybackManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val activeTrack = _state.value.currentTrack
+            val videoId = activeTrack?.videoId
+            if (activeTrack != null && !videoId.isNullOrBlank() && retriedTrackId != activeTrack.id) {
+                retriedTrackId = activeTrack.id
+                repository.invalidarCacheStream(videoId)
+                startResolvedPlayback(activeTrack, _state.value.queue)
+                return
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
@@ -114,7 +132,11 @@ class PlaybackManager(
         controllerFuture = future
         future.addListener(
             {
-                val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
+                val mc = runCatching { future.get() }.getOrNull()
+                if (mc == null) {
+                    controllerFuture = null
+                    return@addListener
+                }
                 controller = mc
                 mc.addListener(playerListener)
                 _state.update {
@@ -127,6 +149,12 @@ class PlaybackManager(
                     )
                 }
                 if (mc.isPlaying) startProgressLoop()
+
+                val pending = pendingPlayRequest
+                if (pending != null) {
+                    pendingPlayRequest = null
+                    startResolvedPlayback(pending.first, pending.second)
+                }
             },
             ContextCompat.getMainExecutor(context)
         )
@@ -134,6 +162,23 @@ class PlaybackManager(
 
     fun playTrack(track: MusicaEntity, queue: List<MusicaEntity> = listOf(track)) {
         val activeQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+
+        val mc = controller
+        if (mc != null && _state.value.currentTrack?.id == track.id && mc.mediaItemCount > 0 && _state.value.errorMessage == null) {
+            if (mc.playbackState == Player.STATE_ENDED) {
+                mc.seekTo(0L)
+                mc.play()
+            } else {
+                togglePlayPause()
+            }
+            return
+        }
+
+        retriedTrackId = null
+        startResolvedPlayback(track, activeQueue)
+    }
+
+    private fun startResolvedPlayback(track: MusicaEntity, activeQueue: List<MusicaEntity>) {
         val startIndex = activeQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
         _state.update {
@@ -150,31 +195,52 @@ class PlaybackManager(
 
         val mc = controller
         if (mc == null) {
+            pendingPlayRequest = track to activeQueue
             connect()
-            scope.launch {
-                delay(350)
-                playTrack(track, activeQueue)
-            }
             return
         }
 
-        val mediaItems = activeQueue.map { it.toMediaItem() }
-        mc.setMediaItems(mediaItems, startIndex, 0L)
-        mc.prepare()
-        mc.play()
+        playJob?.cancel()
+        playJob = scope.launch {
+            val resolvedResult = repository.resolverStreamReproducao(track)
+            val resolved = resolvedResult.getOrElse { err ->
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = err.message ?: "Não foi possível carregar o áudio."
+                    )
+                }
+                return@launch
+            }
 
-        scope.launch {
+            val mediaItems = activeQueue.mapIndexed { idx, item ->
+                if (idx == startIndex) {
+                    item.toMediaItem(resolved)
+                } else {
+                    item.toMediaItem(null)
+                }
+            }
+
+            mc.setMediaItems(mediaItems, startIndex, 0L)
+            mc.prepare()
+            mc.play()
             repository.registrarReproducao(track)
         }
     }
 
     fun togglePlayPause() {
-        val mc = controller ?: return
+        val mc = controller
+        if (mc == null) {
+            _state.value.currentTrack?.let { startResolvedPlayback(it, _state.value.queue) }
+            return
+        }
         if (mc.isPlaying) {
             mc.pause()
         } else {
-            if (mc.playbackState == Player.STATE_IDLE && _state.value.currentTrack != null) {
-                mc.prepare()
+            if (mc.playbackState == Player.STATE_IDLE || mc.mediaItemCount == 0) {
+                _state.value.currentTrack?.let { startResolvedPlayback(it, _state.value.queue) }
+                return
             }
             mc.play()
         }
@@ -257,6 +323,7 @@ class PlaybackManager(
     }
 
     fun release() {
+        playJob?.cancel()
         stopProgressLoop()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -264,8 +331,9 @@ class PlaybackManager(
         controller = null
     }
 
-    private fun MusicaEntity.toMediaItem(): MediaItem {
+    private fun MusicaEntity.toMediaItem(resolved: ResolvedStream?): MediaItem {
         val playbackUri = when {
+            resolved != null -> Uri.parse(resolved.url)
             !caminhoDownload.isNullOrBlank() && File(caminhoDownload).exists() ->
                 Uri.fromFile(File(caminhoDownload))
             !videoId.isNullOrBlank() ->
@@ -288,6 +356,11 @@ class PlaybackManager(
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(playbackUri)
+            .apply {
+                if (resolved != null && resolved.isHls) {
+                    setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+            }
             .setMediaMetadata(metadata)
             .build()
     }

@@ -33,21 +33,8 @@ class MaemiRepository(context: Context) {
     val playlistsFlow: Flow<List<PlaylistComMusicas>> = playlistDao.observarPlaylistsComMusicas()
     val settingsFlow: Flow<MaemiSettings> = settingsDataStore.settingsFlow
 
-    suspend fun garantirPlaylistsIniciais() {
-        if (playlistDao.contarPlaylists() == 0) {
-            playlistDao.criarPlaylist(
-                PlaylistEntity(
-                    nome = "Treino",
-                    descricao = "Energia máxima e batidas intensas"
-                )
-            )
-            playlistDao.criarPlaylist(
-                PlaylistEntity(
-                    nome = "Foco",
-                    descricao = "Lo-fi, synthwave e concentração profunda"
-                )
-            )
-        }
+    suspend fun limparPlaylistsPadraoVazias() {
+        playlistDao.removerPlaylistsPadraoVazias()
     }
 
     suspend fun escanearMusicasLocais(): List<MusicaEntity> {
@@ -80,19 +67,37 @@ class MaemiRepository(context: Context) {
         return youtubeClient.searchTracks(query)
     }
 
-    suspend fun resolverUriReproducao(musica: MusicaEntity): Result<String> {
+    suspend fun resolverStreamReproducao(musica: MusicaEntity): Result<com.example.data.remote.ResolvedStream> {
         val localDownload = musica.caminhoDownload
         if (!localDownload.isNullOrBlank() && File(localDownload).exists()) {
-            return Result.success(Uri.fromFile(File(localDownload)).toString())
+            return Result.success(
+                com.example.data.remote.ResolvedStream(
+                    url = Uri.fromFile(File(localDownload)).toString(),
+                    mimeType = "audio/mp4",
+                    userAgent = "Maemi-P/1.0",
+                    expiresAtMs = Long.MAX_VALUE
+                )
+            )
         }
 
         val videoId = musica.videoId
         if (!videoId.isNullOrBlank()) {
             val highQuality = settingsDataStore.settingsFlow.first().highAudioQuality
-            return youtubeClient.resolveAudioStreamUrl(videoId, highQuality)
+            return youtubeClient.resolveAudioStream(videoId, highQuality)
         }
 
-        return Result.success(musica.uri)
+        return Result.success(
+            com.example.data.remote.ResolvedStream(
+                url = musica.uri,
+                mimeType = "audio/*",
+                userAgent = "Maemi-P/1.0",
+                expiresAtMs = Long.MAX_VALUE
+            )
+        )
+    }
+
+    fun invalidarCacheStream(videoId: String) {
+        youtubeClient.invalidateStreamCache(videoId)
     }
 
     suspend fun registrarReproducao(musica: MusicaEntity) {

@@ -73,4 +73,7 @@ interface PlaylistDao {
 
     @Query("UPDATE playlists SET capaUri = :capaUri WHERE id = :playlistId AND capaUri IS NULL")
     suspend fun atualizarCapaSeNula(playlistId: Long, capaUri: String?)
+
+    @Query("DELETE FROM playlists WHERE nome IN ('Treino', 'Foco') AND id NOT IN (SELECT DISTINCT playlistId FROM playlist_musica_cross_ref)")
+    suspend fun removerPlaylistsPadraoVazias()
 }

@@ -75,7 +75,7 @@ fun SearchScreen(
     onDownloadTrack: (MusicaEntity) -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    val quickTags = listOf("Lo-Fi", "Synthwave", "Treino", "Foco", "Pop", "Eletrônica", "Rock")
+    val quickTags = listOf("Lo-Fi", "Synthwave", "Pop", "Eletrônica", "Rock", "MPB", "Indie")
 
     Column(
         modifier = Modifier
